@@ -374,7 +374,10 @@ retargeting the scanner to ignition and D2 (sub-minute data).
   confirm it forward before anything is sent to Telegram.
 
 ### Backlog
-- [ ] **D12 — Pump fade (owner's idea, 2026-10-17).** After an extreme pump
+- [x] **D12 — Pump fade (owner's idea, 2026-10-17). `EVALUATED 2026-11-28 — NOT PROFITABLE`**
+      *Widened to "buy after a dump" too; `scripts/run_pump_check.py` on 907 Binance perps incl.
+      delisted, 2020-2026: all 18 variants `not_profitable` even with stops filled at their level
+      (`CLAUDE.md` section 10).* After an extreme pump
       (+30/50/100% within 24 h) short from the current level, expecting the
       dump. The first idea here that supplies a direction. Test on history
       before anything live: the whole perp universe including delisted coins

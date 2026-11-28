@@ -146,6 +146,166 @@ def bybit_history(
     return out, sorted(funding.items())
 
 
+# --- The whole USD-M universe at 1h, delisted coins included (pump study) ---
+
+S3_LIST = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
+_KLINE_PREFIX = "data/futures/um/monthly/klines/"
+_FUND_PREFIX = "data/futures/um/monthly/fundingRate/"
+HOUR_MS = 3_600_000
+
+
+def _s3_list(client: Any, prefix: str) -> tuple[list[str], list[str]]:
+    """(sub-directories, keys) under one archive prefix, every page."""
+    import re
+
+    dirs: list[str] = []
+    keys: list[str] = []
+    marker = ""
+    while True:
+        resp = client.get(S3_LIST, params={"delimiter": "/", "prefix": prefix, "marker": marker})
+        resp.raise_for_status()
+        text = resp.text
+        dirs += re.findall(r"<CommonPrefixes><Prefix>([^<]*)</Prefix>", text)
+        page_keys = re.findall(r"<Key>([^<]*)</Key>", text)
+        keys += page_keys
+        if "<IsTruncated>true</IsTruncated>" not in text:
+            return dirs, keys
+        nxt = re.search(r"<NextMarker>([^<]*)</NextMarker>", text)
+        marker = nxt.group(1) if nxt else (page_keys[-1] if page_keys else "")
+        if not marker:
+            return dirs, keys
+
+
+def binance_universe(client: Any | None = None) -> list[str]:
+    """Every USDT-margined perpetual the archive has ever held, delisted included
+    (quarterly contracts, USDC/BUSD pairs and non-ASCII tickers left out)."""
+    import re
+
+    import httpx
+
+    own = client is None
+    client = client or httpx.Client(timeout=30.0, follow_redirects=True)
+    try:
+        dirs, _ = _s3_list(client, _KLINE_PREFIX)
+    finally:
+        if own:
+            client.close()
+    names = [d[len(_KLINE_PREFIX):].strip("/") for d in dirs]
+    return sorted(n for n in names if re.fullmatch(r"[A-Z0-9]+USDT", n))
+
+
+def _month_tags(keys: list[str], suffix: str) -> list[str]:
+    import re
+
+    return sorted({m.group(1) for k in keys if (m := re.search(r"-(\d{4}-\d{2})" + re.escape(suffix) + "$", k))})
+
+
+def binance_hourly(symbol: str, cache_dir: Path, client: Any, *, last_month: str) -> dict[str, Any]:
+    """One symbol's 1h bars and funding, cached compactly as .npz.
+
+    Months up to `last_month` (YYYY-MM, a complete month) only. A rerun lists
+    the archive again and fetches only months it has not cached.
+    """
+    import numpy as np
+
+    path = Path(cache_dir) / f"{symbol}.npz"
+    have_k: set[str] = set()
+    have_f: set[str] = set()
+    cols: dict[str, list] = {k: [] for k in ("hour", "open", "high", "low", "close", "qvol")}
+    fund: dict[int, float] = {}
+    if path.exists():
+        z = np.load(path)
+        have_k, have_f = set(z["kmonths"].tolist()), set(z["fmonths"].tolist())
+        for k in cols:
+            cols[k] = z[k].tolist()
+        fund = dict(zip(z["f_ts"].tolist(), z["f_rate"].tolist()))
+    _, kkeys = _s3_list(client, f"{_KLINE_PREFIX}{symbol}/1h/")
+    _, fkeys = _s3_list(client, f"{_FUND_PREFIX}{symbol}/")
+    want_k = [m for m in _month_tags(kkeys, ".zip") if m <= last_month and m not in have_k]
+    want_f = [m for m in _month_tags(fkeys, ".zip") if m <= last_month and m not in have_f]
+    bars: dict[int, tuple] = {h: tuple(cols[k][i] for k in ("open", "high", "low", "close", "qvol"))
+                              for i, h in enumerate(cols["hour"])}
+
+    def fetch(url: str) -> list[list[str]]:
+        resp = client.get(url)
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            text = zf.read(zf.namelist()[0]).decode("utf-8")
+        rows = list(csv.reader(io.StringIO(text)))
+        if rows and rows[0] and not rows[0][0].strip().lstrip("-").isdigit():
+            rows = rows[1:]  # header row (archives from 2022 on)
+        return rows
+
+    for tag in want_k:
+        for r in fetch(f"{BINANCE_ARCHIVE}/klines/{symbol}/1h/{symbol}-1h-{tag}.zip"):
+            try:
+                bars[int(r[0]) // HOUR_MS] = (float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[7]))
+            except (IndexError, ValueError):
+                continue
+        have_k.add(tag)
+    for tag in want_f:
+        for r in fetch(f"{BINANCE_ARCHIVE}/fundingRate/{symbol}/{symbol}-fundingRate-{tag}.zip"):
+            try:
+                fund[int(r[0])] = float(r[2])
+            except (IndexError, ValueError):
+                continue
+        have_f.add(tag)
+    hours = sorted(bars)
+    out = {
+        "hour": np.array(hours, dtype=np.int32),
+        **{k: np.array([bars[h][i] for h in hours], dtype=np.float64)
+           for i, k in enumerate(("open", "high", "low", "close", "qvol"))},
+        "f_ts": np.array(sorted(fund), dtype=np.int64),
+    }
+    out["f_rate"] = np.array([fund[t] for t in out["f_ts"].tolist()], dtype=np.float64)
+    if want_k or want_f or not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, kmonths=np.array(sorted(have_k)), fmonths=np.array(sorted(have_f)), **out)
+        tmp.replace(path)
+    return out
+
+
+def download_universe(cache_dir: Path, *, last_month: str, workers: int = 12,
+                      symbols: list[str] | None = None, progress: Any = None) -> list[str]:
+    """Fetch (or top up) every symbol's 1h cache in parallel; returns the symbols."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import threading
+
+    import httpx
+
+    syms = symbols or binance_universe()
+    local = threading.local()
+
+    def one(sym: str) -> str:
+        if not hasattr(local, "client"):
+            local.client = httpx.Client(timeout=60.0, follow_redirects=True)
+        for attempt in range(4):
+            try:
+                binance_hourly(sym, cache_dir, local.client, last_month=last_month)
+                return sym
+            except (httpx.HTTPError, zipfile.BadZipFile, OSError) as exc:
+                if attempt == 3:
+                    logger.warning("pump history: %s failed: %s", sym, exc)
+                    raise
+                time.sleep(2 ** attempt)
+        return sym
+
+    done = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(one, s): s for s in syms}
+        for k, fut in enumerate(as_completed(futs), 1):
+            try:
+                done.append(fut.result())
+            except Exception:  # noqa: BLE001 - one bad symbol must not stop the rest
+                pass
+            if progress and k % 50 == 0:
+                progress(k, len(syms))
+    return sorted(done)
+
+
 def load_history(source: str, symbol: str, interval: str, cache_dir: Path):
     if source == "binance":
         return binance_history(symbol, interval, cache_dir / "binance")
