@@ -214,11 +214,11 @@ def binance_hourly(symbol: str, cache_dir: Path, client: Any, *, last_month: str
     cols: dict[str, list] = {k: [] for k in ("hour", "open", "high", "low", "close", "qvol")}
     fund: dict[int, float] = {}
     if path.exists():
-        z = np.load(path)
-        have_k, have_f = set(z["kmonths"].tolist()), set(z["fmonths"].tolist())
-        for k in cols:
-            cols[k] = z[k].tolist()
-        fund = dict(zip(z["f_ts"].tolist(), z["f_rate"].tolist()))
+        with np.load(path) as z:
+            have_k, have_f = set(z["kmonths"].tolist()), set(z["fmonths"].tolist())
+            for k in cols:
+                cols[k] = z[k].tolist()
+            fund = dict(zip(z["f_ts"].tolist(), z["f_rate"].tolist()))
     _, kkeys = _s3_list(client, f"{_KLINE_PREFIX}{symbol}/1h/")
     _, fkeys = _s3_list(client, f"{_FUND_PREFIX}{symbol}/")
     want_k = [m for m in _month_tags(kkeys, ".zip") if m <= last_month and m not in have_k]
