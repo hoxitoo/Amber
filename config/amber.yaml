@@ -178,6 +178,9 @@ ignition:
   # Needs AMBER_TG_TOKEN / AMBER_TG_CHAT in /etc/amber/alerts.env; without
   # them each warning logs "telegram alert skipped" and nothing else changes.
   telegram: true
+  # After each shown warning resolves (~30 min), one Telegram message: was there a 1% move,
+  # which way, how soon, and the running score of shown warnings. Needs `telegram: true`.
+  followups: true
 
 # Order book + sub-minute taker flow (roadmap D2; amber/pipeline/book_app.py),
 # collected by its own service, amber-book-collector. Rows every interval_sec

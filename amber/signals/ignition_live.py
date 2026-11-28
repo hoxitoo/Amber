@@ -486,7 +486,113 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
         out["verdict"] = "not_confirmed"
     out["bracket"] = summarize_bracket(rows, _read_backfill(Path(logs_root)), horizon)
     out["calibration"] = summarize_calibration(rows, horizon)
+    out["shown_stats"] = summarize_shown(rows, base)
     return out
+
+
+SHOWN_RECENT_DAYS = 7
+
+
+def summarize_shown(rows: list[dict[str, Any]], base: dict[str, float]) -> dict[str, Any]:
+    """The running score of the warnings a person was shown (for the
+    follow-up messages): how many, how many were followed by a 1% move, and
+    how often calm bars of the same coins are followed by one anyway."""
+    shown = [r for r in rows if int(r.get("notify", 0))]
+    if not shown:
+        return {"shown": 0}
+    newest = max(int(r["event_ts"]) for r in shown)
+    recent = [r for r in shown if int(r["event_ts"]) > newest - SHOWN_RECENT_DAYS * 86_400_000]
+    return {
+        "shown": len(shown),
+        "hits": sum(int(r.get("move_hit", 0)) for r in shown),
+        "expected_rate": sum(base.get(r["symbol"], 0.0) for r in shown) / len(shown),
+        "since_ms": min(int(r["event_ts"]) for r in shown),
+        "recent_days": SHOWN_RECENT_DAYS,
+        "recent_shown": len(recent),
+        "recent_hits": sum(int(r.get("move_hit", 0)) for r in recent),
+    }
+
+
+# --- Follow-ups: what happened after each shown warning (Telegram) ---------
+
+FOLLOWUP_STATE_KEY = "ignition_followup_offset"
+FOLLOWUP_MAX_LINES = 20
+
+
+def new_followups(logs_root: Path, state: Any) -> list[dict[str, Any]]:
+    """Shown warnings the pipeline has resolved since the last call.
+
+    Reads the ignition ledger from a byte offset kept in state, complete lines
+    only. The first call starts at the end, so a deploy does not replay weeks
+    of outcomes into the chat.
+    """
+    path = Path(logs_root) / LEDGER_FILE
+    if not path.exists():
+        return []
+    size = path.stat().st_size
+    try:
+        offset = int(state.get(FOLLOWUP_STATE_KEY))
+    except (TypeError, ValueError):
+        state.set(FOLLOWUP_STATE_KEY, size)
+        return []
+    if offset > size:  # rotated or truncated: resume from the end
+        state.set(FOLLOWUP_STATE_KEY, size)
+        return []
+    out: list[dict[str, Any]] = []
+    with path.open("rb") as fh:
+        fh.seek(offset)
+        data = fh.read(size - offset)
+    end = data.rfind(b"\n") + 1  # a line still being written waits for the next call
+    for line in data[:end].splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if int(r.get("notify", 0) or 0):
+            out.append(r)
+    state.set(FOLLOWUP_STATE_KEY, offset + end)
+    return out
+
+
+def _followup_line(r: dict[str, Any]) -> str:
+    when = datetime.fromtimestamp(int(r.get("emitted_ms") or r["event_ts"]) / 1000, tz=timezone.utc)
+    head = f"{r['symbol']} {when:%H:%M} UTC"
+    if r.get("prob") is not None:
+        head += f" (P {float(r['prob']) * 100:.1f}%)"
+    if r.get("status") != "ok":
+        return f"❔ {head}: не проверено — пропуск в свечах"
+    ft = r.get("first_touch")
+    if ft is None:
+        if r.get("max_up") is None:
+            return f"❌ {head}: хода ≥1% не было"
+        return (f"❌ {head}: хода ≥1% не было (максимум +{float(r['max_up']) * 100:.1f}% / "
+                f"−{float(r['max_down']) * 100:.1f}%)")
+    when_txt = f", через {int(r['touch_bars'])} мин" if r.get("touch_bars") is not None else ""
+    if ft == 0:
+        return f"✅ {head}: ход ≥1% был — обе стороны в одной минуте{when_txt}"
+    return f"✅ {head}: ход ≥1% был — {'вверх' if ft > 0 else 'вниз'}{when_txt}"
+
+
+def followup_text(rows: list[dict[str, Any]], summary: dict[str, Any] | None) -> str:
+    """One message for the warnings resolved in one scan, plus the running score."""
+    lines = [f"Итоги предупреждений: был ли ход ≥1% в любую сторону за {int(SPEC.horizon)} мин после цены входа"]
+    lines += [_followup_line(r) for r in rows[:FOLLOWUP_MAX_LINES]]
+    if len(rows) > FOLLOWUP_MAX_LINES:
+        lines.append(f"…и ещё {len(rows) - FOLLOWUP_MAX_LINES}")
+    st = (summary or {}).get("shown_stats") or {}
+    if st.get("shown"):
+        since = datetime.fromtimestamp(st["since_ms"] / 1000, tz=timezone.utc)
+        txt = (f"Счёт с {since:%d.%m}: показано {st['shown']}, ход был после {st['hits']} "
+               f"({st['hits'] / st['shown'] * 100:.1f}%); у этих монет в обычной тишине "
+               f"{st['expected_rate'] * 100:.1f}%.")
+        if st.get("recent_shown"):
+            txt += (f" За {st['recent_days']} дн.: {st['recent_shown']}, ход после {st['recent_hits']} "
+                    f"({st['recent_hits'] / st['recent_shown'] * 100:.1f}%).")
+        computed = (summary or {}).get("computed_at", "")
+        if computed:
+            txt += f" Сводка на {computed[11:16]} UTC."
+        lines.append(txt)
+    return "\n".join(lines)
 
 
 # Probability bands for the forward reliability table.

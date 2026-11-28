@@ -146,13 +146,21 @@ def resolve_alert(
 
     up_level, down_level = entry * (1 + barrier), entry * (1 - barrier)
     first_touch: int | None = None  # +1 up, -1 down, 0 both inside one bar
+    touch_bars: int | None = None  # bars after entry until the first touch
+    hi_max, lo_min = entry, entry
     for i in range(i0 + lag_bars + 1, last_i + 1):
         c = candles[i]
-        up = float(c.get("high", 0.0) or 0.0) >= up_level
-        down = 0 < float(c.get("low", 0.0) or 0.0) <= down_level
-        if up or down:
-            first_touch = 0 if (up and down) else (1 if up else -1)
-            break
+        hi = float(c.get("high", 0.0) or 0.0)
+        lo = float(c.get("low", 0.0) or 0.0)
+        hi_max = max(hi_max, hi)
+        if lo > 0:
+            lo_min = min(lo_min, lo)
+        if first_touch is None:
+            up = hi >= up_level
+            down = 0 < lo <= down_level
+            if up or down:
+                first_touch = 0 if (up and down) else (1 if up else -1)
+                touch_bars = i - (i0 + lag_bars)
     exit_close = float(candles[last_i].get("close", 0.0) or 0.0)
 
     def _trade(direction: int) -> float | None:
@@ -170,6 +178,11 @@ def resolve_alert(
         "status": "ok",
         "move_hit": int(first_touch is not None),
         "first_touch": first_touch,
+        "touch_bars": touch_bars,
+        # Largest move each way over the whole horizon, from the entry close
+        # (for the follow-up message: "no 1% move; at most +0.4% / -0.6%").
+        "max_up": round(hi_max / entry - 1.0, 6),
+        "max_down": round(1.0 - lo_min / entry, 6),
         "bar_dir": bar_dir,
         "entry": entry,
         "entry_lag": lag_bars,

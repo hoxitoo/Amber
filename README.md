@@ -190,6 +190,18 @@ reach either barrier at all (57.5% if every call moves, 65% if half do; the
 report prints it as "окуп. от"). 2026-11-15 on 29 days of book data:
 `no_direction` (`CLAUDE.md` section 10).
 
+## Pump fade / dump bounce study (read-only)
+```bash
+python scripts/run_pump_check.py                # tops up data/history/binance_1h (~310 MB), then runs
+python scripts/run_pump_check.py --no-download
+```
+Short after a 30/50/100% pump in 24 h, or buy after the mirrored dump, on
+hourly bars of every Binance USDT perpetual including delisted ones, with
+fees, volume-tiered slippage and real funding, against the same trade on
+the same coin on other days. Each stop is booked at its level and at the
+hour's worst price; a profit counts only if it survives the worst. 2026-11-28:
+none of the 18 variants pays (`CLAUDE.md` section 10).
+
 ## Ignition warnings
 ```bash
 python scripts/run_ignition_report.py         # forward verdicts: warning, bracket, shown probability
@@ -199,6 +211,11 @@ The report gives three verdicts, each fixed before its data existed: do
 warnings precede moves (`confirmed`), does the breakout bracket pay after
 costs (`not_shown_profitable` so far), and is the probability the message
 shows honest (`consistent` / `overstated` / `understated`).
+
+With `ignition.followups: true` each shown warning is followed in Telegram,
+once the ledger resolves it (~30 min), by its outcome — a move of 1% or not,
+which way, how soon — and the running score of shown warnings against the
+same coins' calm base.
 
 ## Key docs
 - `context.md` — product/technical context and invariants.

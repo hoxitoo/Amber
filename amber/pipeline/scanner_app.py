@@ -241,6 +241,7 @@ def _scan_ignition(
             return 0
         records = scan_ignition(features_root, models_root, logs_root, state, scorer=scorer)
         notify = [r for r in records if r.get("notify")]
+        tg_ok = True
         if notify and ign.get("telegram", False):
             from amber.alerts.telegram import send_telegram_text
 
@@ -250,7 +251,21 @@ def _scan_ignition(
                 # warning would hold the minute's scan for minutes.
                 if not send_telegram_text(alert_text(rec)):
                     logger.warning("ignition: telegram send failed; the rest of this scan's warnings are not sent")
+                    tg_ok = False
                     break
+        # Follow-ups: what happened after each shown warning, once the pipeline
+        # has resolved it (~30 min later). One message per scan at most.
+        # Outcomes are read (and the offset moved) even when the send fails:
+        # the ledger keeps every one; the chat would otherwise get a backlog.
+        if ign.get("telegram", False) and ign.get("followups", True):
+            from amber.signals.ignition_live import followup_text, load_summary, new_followups
+
+            done = new_followups(logs_root, state)
+            if done:
+                from amber.alerts.telegram import send_telegram_text
+
+                if not tg_ok or not send_telegram_text(followup_text(done, load_summary(logs_root))):
+                    logger.warning("ignition: telegram follow-up for %s warnings not sent", len(done))
         # Every scan, zeros included: silence would be indistinguishable from
         # a scanner that never reached this code.
         logger.info("ignition: %s calm coins scored, %s alerts, %s shown", len(records),

@@ -160,7 +160,7 @@ fences render as plain grey text.
   (`range_atr_14`, `bb_width_20`) in the baseline check AND in the forward
   ledger (move hit 87.0% vs 87.4%); no fixed direction rule beats the fee,
   and the order book / taker flow does not call the side either
-  (2026-11-15, section 10). Everything available on 1m
+  (2026-11-15), nor does fading an extreme 24 h move (2026-11-28; section 10). Everything available on 1m
   bars says "a move is already under way"; see roadmap D2/D11.
 - `docs/target_review_2026-09.md` holds the reasoning behind the current target.
 
@@ -733,6 +733,51 @@ episode count, and what it does and does not show.
   re-sliced on these data (a new rule would be a new forward test). Next is
   the owner's choice (11 K).
 
+- **2026-11-28, pump fade / dump bounce study (11 J) — no variant pays.** The
+  owner widened J: short after a sharp pump AND buy after a sharp dump.
+  Built `amber/backtest/pump.py`, `history.py` (universe listing + 1h cache),
+  `scripts/run_pump_check.py`; rules fixed in the docstring before real data:
+  1h bars + funding of every USDT perp in the Binance archive incl. delisted
+  (918 listed, 907 with >= 7 days; Bybit lists no delisted contracts), event =
+  close >= 24 h low x (1+T) / <= 24 h high / (1+T), T 30/50/100% (log-
+  symmetric), entries now / first counter 4H bar / stop order 20% back,
+  target halfway to the base, stop 10% of the move beyond the extreme, 72 h,
+  taker/maker + slippage by 24 h volume + real funding, control = same trade
+  +-7..28 days away from events, 18 arms, z 2.77, >= 30 episodes. Validation
+  found two traps before any real run: (1) my first null fixture had jumps
+  equally likely up and down in log terms, which makes the price drift up and
+  every bracket with target beyond stop pay - fixed to a martingale; (2) on
+  hourly bars a stop booked at its level is unverifiable when the hour
+  trends through it (on a martingale with in-hour trending jumps a 7/15
+  short bracket books +1.8% a trade, the same on the minute path itself), so
+  every trade is booked twice, at the level and at the hour's worst price,
+  and "profitable" needs the worst-case bound (`depends_on_fills` otherwise).
+  9 mutations caught. **Result (measured here, 2020-01..2026-10): all 18
+  `not_profitable`, even at optimistic level fills** (every lower bound < 0).
+  Shorts after pumps lose at the point estimate in all 9 arms: -0.5% (30%,
+  now; 14,121 trades, 608 episodes) to -7.4% a trade (100%, off; 181
+  episodes); bigger pumps lose more; win 37-61%, worst trades -64% to -83%
+  (squeezes, gaps through the stop); shorts also pay funding on pumped coins
+  (-0.1 to -0.5%). Longs after dumps: point +0.3% to +4.0% at level fills
+  (100%/now +4.0%, 146 episodes) but lower bounds -0.4% to -6.2%, worst-fill
+  means mostly negative, first-half/second-half disagree; controls ~0. The
+  "confidence" an alert could show (target hit rate) is 26-59%, but no arm
+  turns it into money. Peak 836 MB, 57 s here; download ~16 min, 312 MB cache
+  in data/history/binance_1h (gitignored). Not re-tuned.
+
+- **2026-11-28, ignition follow-ups built** (pushed, deploy pending): the owner
+  asked that a warning be followed by its outcome ("model said move, time
+  passed, no move - it says so") and a running score of calls. The scanner
+  reads newly resolved shown warnings from `ignition_ledger.jsonl` (byte
+  offset in state, complete lines only, first run starts at the end) and
+  sends one Telegram message per scan: hit (direction, minutes after entry)
+  or miss (largest move each way), plus "shown N since 09.10, a move followed
+  M (x%), calm bars of the same coins y%, last 7 days ...". The ledger now
+  records `touch_bars`, `max_up`, `max_down` (old rows lack them; the text
+  copes). `ignition.followups: true`. Horizon stays 30 min (the owner said
+  10; the model is trained and confirmed for 30). Measured: 3 ms a scan on a
+  61 MB ledger. Up to ~38 extra messages a weekday, almost none on weekends.
+
 ## 11. The plan to a profit test
 
 Proposed 2026-09-29. Why we have been circling: the only out-of-sample data is
@@ -834,9 +879,12 @@ thing that can say whether acting on alerts makes money.
   direction comes from another mechanism); the channel check (I); whether
   to keep `amber-book-collector` running (its 5 s rows cannot answer a
   sub-second question).
-- **J. Pump fade — backlog** (owner's idea 2026-10-17, parked by the owner):
-  after an extreme pump (+30/50/100% in 24 h) short from the current level,
-  expecting the dump; the first idea that supplies a direction. History test
-  first (roadmap D12): whole universe incl. delisted, three entries, stop
-  above the peak, half-pump target, ~3 days, real funding and small-cap
-  slippage, random-short control, judged on the bounded mean (squeezes).
+- **J. Pump fade / dump bounce** (owner's idea 2026-10-17, widened and started
+  2026-11-22): after an extreme 24 h move, trade against it. History test
+  (roadmap D12, `scripts/run_pump_check.py`). **Result 2026-11-28: all 18
+  arms `not_profitable`, even at optimistic fills**; shorting pumps loses
+  (squeezes), buying dumps is indistinguishable from zero. Not re-tuned.
+  Every direction idea on public data is now tested negative: momentum/fade
+  of the alert bar, bracket, 4H pullbacks, order book/flow, extreme-move
+  fade. Left open: ignition as an information channel (with follow-ups),
+  the channel check (I).
