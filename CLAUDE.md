@@ -777,6 +777,25 @@ episode count, and what it does and does not show.
   copes). `ignition.followups: true`. Horizon stays 30 min (the owner said
   10; the model is trained and confirmed for 30). Measured: 3 ms a scan on a
   61 MB ledger. Up to ~38 extra messages a weekday, almost none on weekends.
+  **Deployed on the box ~2026-11-28/29** (owner, 2026-12-07: "залил").
+
+- **2026-12-07, memory fix found before the first weekly reading** (pushed,
+  deploy pending). Measured here before giving the report commands:
+  `summarize_ignition` - run inside amber-pipeline every 30 min and by the
+  report - held every ignition ledger row whole: **1,198 MB at 300k rows,
+  2,227 MB at 600k** (12-25 s). The ledger grows ~4.5k rows/day since 10-09,
+  so it is ~270k+ rows now (inferred) and the pipeline has likely been
+  spiking ~1 GB every 30 min (inferred; OOM lines asked of the owner). I
+  flagged the ledger as unbounded on 10-09 ("revisit retention") and did not
+  revisit it - my miss. Fixed: rows reduced to the 8 fields the summaries
+  read (`ignition_live.read_ledger_rows`, `ledger.read_rows`): **285 / 394
+  MB, 4-7 s**; `summarize_ledger` (dashboard, every 15 s while open) **731 ->
+  256 MB** at 200k rows. A test pins that every summary from reduced rows
+  equals the one from whole rows (5 mutations caught). Still linear (~0.37 KB
+  a row): ~1M rows (~6-7 months, inferred) -> ~600 MB; revisit then. Also
+  `run_ignition_report.py` now prints the week-by-week table (own per-coin
+  base per week, exact bounds family-wise over the weeks) - the one-off
+  command of 11-15 made permanent; full report at 600k rows: 395 MB, 12 s.
 
 ## 11. The plan to a profit test
 

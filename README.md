@@ -210,7 +210,9 @@ python scripts/backfill_ignition_bracket.py   # one-off: bracket for warnings re
 The report gives three verdicts, each fixed before its data existed: do
 warnings precede moves (`confirmed`), does the breakout bracket pay after
 costs (`not_shown_profitable` so far), and is the probability the message
-shows honest (`consistent` / `overstated` / `understated`).
+shows honest (`consistent` / `overstated` / `understated`). A week-by-week
+table follows: the same comparison per week, each week with its own coin base
+and a bound corrected for the number of weeks.
 
 With `ignition.followups: true` each shown warning is followed in Telegram,
 once the ledger resolves it (~30 min), by its outcome — a move of 1% or not,

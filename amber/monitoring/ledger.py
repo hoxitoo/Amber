@@ -423,6 +423,35 @@ def _episode_means(rows: list[dict[str, Any]], key: str, horizon: int) -> list[f
     return [sum(g) / len(g) for g in groups]
 
 
+# The only fields summarize_ledger reads. The dashboard recomputes it every
+# 15 s while open; whole rows (~30 fields each) cost memory in proportion to a
+# ledger that only grows.
+SUMMARY_FIELDS = ("source", "status", "horizon", "event_ts", "move_hit", *(f"{r}_net" for r in RULES))
+
+
+def read_rows(path: Path, fields: tuple[str, ...], *, since_ms: int | None = None) -> list[dict[str, Any]]:
+    """Ledger rows reduced to `fields` (a field absent from a row stays absent)."""
+    import sys
+
+    rows: list[dict[str, Any]] = []
+    if not Path(path).exists():
+        return rows
+    with Path(path).open("r", encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if since_ms is not None and int(r.get("event_ts", 0)) < since_ms:
+                continue
+            row = {k: r[k] for k in fields if k in r}
+            for k in ("source", "status", "symbol"):
+                if isinstance(row.get(k), str):
+                    row[k] = sys.intern(row[k])
+            rows.append(row)
+    return rows
+
+
 def summarize_ledger(
     logs_root: Path,
     *,
@@ -436,18 +465,7 @@ def summarize_ledger(
     compared here (2 sources x (hit rate + 2 rules)), so picking the best line
     of the table does not by itself produce a winner.
     """
-    path = logs_root / LEDGER_FILE
-    rows: list[dict[str, Any]] = []
-    if path.exists():
-        with path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                try:
-                    r = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if since_ms is not None and int(r.get("event_ts", 0)) < since_ms:
-                    continue
-                rows.append(r)
+    rows = read_rows(logs_root / LEDGER_FILE, SUMMARY_FIELDS, since_ms=since_ms)
 
     z = family_z(len(SOURCES) * (1 + len(RULES)))
     out: dict[str, Any] = {"z": z, "min_episodes": min_episodes, "min_days": min_days, "sources": {}}

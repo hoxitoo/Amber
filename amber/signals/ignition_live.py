@@ -418,6 +418,30 @@ CONFIRM_MIN_DAYS = 7
 CONFIRM_MIN_MOVE_EPISODES = 20
 
 
+# The only ledger fields the summaries read. A full ledger row carries ~30
+# fields; holding every row whole cost 1.2 GB at 300k rows and 2.2 GB at 600k
+# (measured 2026-12-07), inside amber-pipeline every 30 minutes, on a ledger
+# that grows by thousands of rows a day.
+SUMMARY_FIELDS = ("symbol", "event_ts", "move_hit", "alert", "notify", "prob", "bracket_net", "bracket_side")
+
+
+def read_ledger_rows(logs_root: Path, *, since_ms: int | None = None) -> list[dict[str, Any]]:
+    """Resolved (`ok`) ignition ledger rows, reduced to SUMMARY_FIELDS.
+
+    A field absent from a row stays absent: `bracket_net` missing means the
+    row was resolved before the bracket existed, which the bracket summary
+    tells apart from a bracket that did not fill (None).
+    """
+    from amber.monitoring.ledger import read_rows
+
+    rows = read_rows(Path(logs_root) / LEDGER_FILE, ("status", *SUMMARY_FIELDS), since_ms=since_ms)
+    out = []
+    for r in rows:
+        if r.pop("status", None) == "ok":
+            out.append(r)
+    return out
+
+
 def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[str, Any]:
     """Do alerts precede moves more often than calm bars of the same coins?
 
@@ -428,20 +452,7 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
     """
     from amber.backtest.label_sweep import _episodes, clustered_low, family_z
 
-    path = Path(logs_root) / LEDGER_FILE
-    rows: list[dict[str, Any]] = []
-    if path.exists():
-        with path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                try:
-                    r = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if r.get("status") != "ok":
-                    continue
-                if since_ms is not None and int(r.get("event_ts", 0)) < since_ms:
-                    continue
-                rows.append(r)
+    rows = read_ledger_rows(Path(logs_root), since_ms=since_ms)
 
     by_coin: dict[str, list[int]] = {}
     for r in rows:
@@ -488,6 +499,91 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
     out["calibration"] = summarize_calibration(rows, horizon)
     out["shown_stats"] = summarize_shown(rows, base)
     return out
+
+
+def _block_lift(rows: list[dict[str, Any]], z: float, horizon: int) -> dict[str, Any]:
+    """The confirmed comparison on one set of rows: alerts against the hits
+    expected from calm bars of the same coins, with the coins' base measured
+    on these same rows."""
+    from amber.backtest.label_sweep import _episodes, clustered_low
+
+    by_coin: dict[str, list[int]] = {}
+    for r in rows:
+        by_coin.setdefault(r["symbol"], []).append(int(r.get("move_hit", 0)))
+    base = {c: sum(v) / len(v) for c, v in by_coin.items() if v}
+    alerts = [r for r in rows if int(r.get("alert", 0))]
+    shown = [r for r in rows if int(r.get("notify", 0))]
+    out: dict[str, Any] = {
+        "calm_bars": len(rows), "alerts": len(alerts), "shown": len(shown),
+        "shown_hits": sum(int(r.get("move_hit", 0)) for r in shown),
+        "move_episodes": _episodes([int(r["event_ts"]) for r in rows if int(r.get("move_hit", 0))], horizon),
+        "days": len({int(r["event_ts"]) // 86_400_000 for r in rows}),
+        "hits": None, "precision": None, "expected_precision": None, "lift": None, "lift_low": None,
+        "alert_episodes": 0,
+    }
+    if not alerts:
+        return out
+    hits = sum(int(r.get("move_hit", 0)) for r in alerts)
+    precision = hits / len(alerts)
+    expected = sum(base[r["symbol"]] for r in alerts) / len(alerts)
+    eps = _episodes([int(r["event_ts"]) for r in alerts], horizon)
+    low = clustered_low(precision, eps, z)
+    out.update({"hits": hits, "precision": precision, "expected_precision": expected,
+                "lift": precision / expected if expected > 0 else None,
+                "lift_low": low / expected if expected > 0 else None, "alert_episodes": eps})
+    return out
+
+
+def summarize_weeks(logs_root: Path, *, days: int = 7) -> dict[str, Any]:
+    """Is the edge holding? The confirmed comparison, week by week.
+
+    Blocks of `days` UTC days from the first record. Each block measures its
+    own per-coin base (a busier market raises it) and gets its own exact
+    one-sided lower bound, family-wise over the blocks. Descriptive: the
+    verdict stays the one pre-registered comparison over the whole ledger.
+    """
+    from amber.backtest.label_sweep import family_z
+    from amber.monitoring.ledger import MIN_EPISODES
+
+    rows = read_ledger_rows(Path(logs_root))
+    if not rows:
+        return {"blocks": [], "days": days}
+    day_ms = 86_400_000
+    day0 = min(int(r["event_ts"]) for r in rows) // day_ms
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault((int(r["event_ts"]) // day_ms - day0) // days, []).append(r)
+    del rows
+    z = family_z(len(groups))
+    blocks = []
+    for k in sorted(groups):
+        b = _block_lift(groups[k], z, int(SPEC.horizon))
+        b["start_ms"] = (day0 + k * days) * day_ms
+        b["underpowered"] = b["alert_episodes"] < MIN_EPISODES
+        blocks.append(b)
+    return {"blocks": blocks, "days": days, "z": z, "min_episodes": MIN_EPISODES}
+
+
+def format_weeks(w: dict[str, Any]) -> list[str]:
+    def pct(v: Any) -> str:
+        return "-" if v is None else f"{v * 100:.1f}%"
+
+    def num(v: Any) -> str:
+        return "-" if v is None else f"{v:.2f}"
+
+    if not w.get("blocks"):
+        return []
+    lines = [f"По неделям: у каждой недели своя база монет; нижняя граница с поправкой на {len(w['blocks'])} "
+             f"недель (z={w['z']:.2f}); меньше {w['min_episodes']} эпизодов — мало данных.",
+             f"  {'неделя с':<10}{'дней':>5}{'предупр.':>9}{'эпиз.':>6}{'ход после':>10}{'ожидалось':>10}"
+             f"{'lift':>6}{'ниж.гр.':>8}{'показано':>9}{'ход после':>10}"]
+    for b in w["blocks"]:
+        start = datetime.fromtimestamp(b["start_ms"] / 1000, tz=timezone.utc).strftime("%m-%d")
+        shown_rate = b["shown_hits"] / b["shown"] if b["shown"] else None
+        lines.append(f"  {start:<10}{b['days']:>5}{b['alerts']:>9}{b['alert_episodes']:>6}{pct(b['precision']):>10}"
+                     f"{pct(b['expected_precision']):>10}{num(b['lift']):>6}{num(b['lift_low']):>8}"
+                     f"{b['shown']:>9}{pct(shown_rate):>10}" + ("  мало данных" if b["underpowered"] else ""))
+    return lines
 
 
 SHOWN_RECENT_DAYS = 7

@@ -1,7 +1,8 @@
 """Ignition warnings, checked forward: do they precede moves?
 
-Read-only. Prints the forward confirmation and the latest warnings a person
-would have been shown. See amber/signals/ignition_live.py.
+Read-only. Prints the forward confirmation, the same comparison week by
+week, and the latest warnings a person would have been shown. See
+amber/signals/ignition_live.py.
 
     python scripts/run_ignition_report.py
 """
@@ -20,10 +21,16 @@ def main() -> int:
     root = enter_project_root(__file__)
     config = ConfigLoader(root).load_yaml("config/amber.yaml")
     from amber.common.jsonl import read_tail
-    from amber.signals.ignition_live import RECORDS_FILE, alert_text, format_ignition_summary, summarize_ignition
+    from amber.signals.ignition_live import (
+        RECORDS_FILE, alert_text, format_ignition_summary, format_weeks, summarize_ignition, summarize_weeks,
+    )
 
     logs = Path(config["storage"]["logs_dir"])
     print(format_ignition_summary(summarize_ignition(logs)))
+    weeks = format_weeks(summarize_weeks(logs))
+    if weeks:
+        print()
+        print("\n".join(weeks))
     shown = [r for r in read_tail(logs / RECORDS_FILE, 5000) if r.get("notify")][-10:]
     if shown:
         from datetime import datetime, timezone
