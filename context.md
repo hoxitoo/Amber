@@ -1,4 +1,4 @@
-# Project Amber — Context Snapshot (July 20, 2026; scope updated November 15)
+# Project Amber — Context Snapshot (July 20, 2026; scope updated December 7)
 
 > Sections 2–5 are the July snapshot. What has been measured since, and the
 > current plan, are in `CLAUDE.md` sections 10–11.
@@ -8,11 +8,16 @@ Amber is a real-time ML scanner for Bybit futures. It provides:
 - `P(move)`: |price| reaches 1% within 15 bars, either way (since 2026-09-06;
   the pump/dump heads are kept only for a direction revisit, roadmap D10),
 - ignition warnings: a calm coin, P of a 1% move within 30 min (since
-  2026-10-09; confirmed forward 2026-10-17, sent to Telegram),
+  2026-10-09; confirmed forward 2026-10-17, sent to Telegram; since
+  2026-11-28 each is followed by its outcome and a running score),
 - forward ledgers that score every alert and warning after its horizon,
 - an order book + sub-minute taker-flow collector (since 2026-10-17, service
   `amber-book-collector`) and a read-only check of whether that data calls
-  the side of the next move (`scripts/run_direction_check.py`, 2026-11-15),
+  the side of the next move (`scripts/run_direction_check.py`, 2026-11-15:
+  it does not),
+- read-only history studies of money rules: 4H pullbacks
+  (`run_pullback_check.py`) and fading extreme 24 h moves on the whole
+  Binance perp universe (`run_pump_check.py`); neither pays,
 - filtering/scoring, alerting and monitoring,
 - but **no trade execution**, and no direction call.
 

@@ -92,8 +92,11 @@ and populations; the proper measurement refuted it.
 ## 4. Before anything is deployed, check what can take the box down
 
 The box is 3.9 GB RAM, 59 GB disk, four services (`amber-ws-collector`,
-`amber-pipeline`, `amber-scanner`, `amber-dashboard`). It has already hit a
-full disk, OOM-kills, and a 10-minute dashboard load.
+`amber-pipeline`, `amber-scanner`, `amber-dashboard`) plus
+`amber-book-collector` since 2026-10-17. It has already hit a full disk,
+OOM-kills, and a 10-minute dashboard load. Logs and ledgers only grow: any
+code that reads one whole, on a timer, gets slower and bigger every day
+(2026-12-07: the ignition summary reached ~1 GB every 30 min).
 
 For every change that ships, answer before pushing:
 - **Memory:** peak RSS at production size, measured (see rule 3).
@@ -190,7 +193,10 @@ fences render as plain grey text.
   data under `/opt/amber/data/` (paths in `config/amber.yaml` are relative).
 - 3.9 GB RAM, 59 GB disk. systemd services: `amber-ws-collector`,
   `amber-pipeline` (normalise → features → hourly dataset + retrain, see
-  `pipeline.retrain_min`), `amber-scanner`, `amber-dashboard`.
+  `pipeline.retrain_min`; daily ignition model ~18:00 UTC; ledgers; the
+  ignition summary every 30 min), `amber-scanner` (scores, ignition warnings
+  and follow-ups to Telegram), `amber-dashboard`, `amber-book-collector`
+  (2026-10-17; no longer needed since D2 closed, stop offered 2026-11-15).
 - Logs: `journalctl -u amber-pipeline -n 200 --no-pager`. Memory during a
   retrain: `free -m`, `systemctl status amber-pipeline | grep -i memory`.
 - Measured on the box 2026-09-26, after the liquidation deploy: 585 MB used
@@ -796,8 +802,22 @@ episode count, and what it does and does not show.
   `run_ignition_report.py` now prints the week-by-week table (own per-coin
   base per week, exact bounds family-wise over the weeks) - the one-off
   command of 11-15 made permanent; full report at 600k rows: 395 MB, 12 s.
+  Owner asked for a bug check before pulling: diff re-read (no bug found),
+  586 tests green; docs brought to the December state. Deploy = pull +
+  restart amber-pipeline and amber-dashboard; then the report commands (the
+  health block asks for OOM lines and the daily model's coin count).
 
 ## 11. The plan to a profit test
+
+**Where things stand (2026-12-07).** Live: the ignition warning (a calm coin,
+P of a 1% move either way within 30 min) - confirmed forward, honest P, sent
+to Telegram with a follow-up after each one. It says *that*, never *which
+way*. Every way tried to make money from public data has come back negative
+on pre-registered rules: momentum/fade of the move alerts, the bracket on
+warnings, 4H pullbacks, order book/flow direction, extreme-move fade. Open:
+the weekly health of the ignition edge (the report now prints it), the
+channel check (I), stopping the book collector. A new money idea is a new
+pre-registered test, history first where history exists.
 
 Proposed 2026-09-29. Why we have been circling: the only out-of-sample data is
 the test segment of a rolling window — 7h, soon 18h — so every result is
@@ -808,7 +828,7 @@ with fixes. A rolling window can never accumulate evidence. What can:
 forever. It is out-of-sample by construction, grows every day, and is the only
 thing that can say whether acting on alerts makes money.
 
-- **A. More test episodes** — done (efdf724), awaiting deploy.
+- **A. More test episodes** — done (efdf724), deployed 2026-10-03.
 - **B. Build the forward ledger** — built 2026-09-29: `amber/monitoring/ledger.py`,
   `amber/signals/shadow.py`, `scripts/run_ledger_report.py`, dashboard panel
   "Журнал сделок". Started on first run at the end of the existing logs.
@@ -892,12 +912,10 @@ thing that can say whether acting on alerts makes money.
   and flow do not call the side either, the honest end of the direction
   search on public data. **Result 2026-11-15: `no_direction`** (all
   minutes: every feature at or below the majority-side base, ~1,300
-  episodes; calm minutes: break-even unreachable at q ≈ 2%). Open, the
-  owner's choice: ignition as an information-only channel (the human picks
-  the side); the pump-fade history test (J, the one untested idea whose
-  direction comes from another mechanism); the channel check (I); whether
-  to keep `amber-book-collector` running (its 5 s rows cannot answer a
-  sub-second question).
+  episodes; calm minutes: break-even unreachable at q ≈ 2%). The owner
+  then chose the pump-fade test (J, negative 2026-11-28). Still open:
+  whether to keep `amber-book-collector` running (its 5 s rows cannot answer
+  a sub-second question).
 - **J. Pump fade / dump bounce** (owner's idea 2026-10-17, widened and started
   2026-11-22): after an extreme 24 h move, trade against it. History test
   (roadmap D12, `scripts/run_pump_check.py`). **Result 2026-11-28: all 18

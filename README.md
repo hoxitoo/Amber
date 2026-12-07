@@ -14,18 +14,24 @@ that price is about to move** and emits alerts.
 > direction heads keep training for a deferred revisit (roadmap D10); see
 > `docs/target_review_2026-09.md`.
 
-## Current state (October 17, 2026)
+## Current state (December 7, 2026)
 The full, dated record of what has been measured live is `CLAUDE.md` sections
 10–11; this is the short version.
 - **Volatility alerts** (the `move` model, 27 symbols, 1m bars): they fire when
   a move is already under way, and are matched by a one-line `range_atr_14`
   rule. In the forward ledger neither momentum nor fade beats the fee.
 - **Ignition warnings** ("calm now; a 1% move within 30 min is likely"):
-  confirmed forward on 9 days — a 1% move followed 5.9% of warnings against
-  1.4% for calm bars of the same coins (lift 4.29, lower bound 2.14). Sent to
-  Telegram since 2026-10-17. They are **not a trade signal**: a pre-registered
-  breakout bracket on them lost 16 bps a trade after costs (gross ≈ 0).
-- Direction is not predicted, anywhere.
+  confirmed forward (2026-10-17: a 1% move followed 5.9% of warnings against
+  1.4% for calm bars of the same coins; lift 4.29, lower bound 2.14; still
+  confirmed at 17 days, lift 2.67, lower bound 1.60), the shown probability
+  checked honest. Sent to Telegram since 2026-10-17, each followed ~30 min
+  later by its outcome and a running score (since 2026-11-28). They are
+  **not a trade signal**: a pre-registered breakout bracket on them lost
+  16 bps a trade after costs (gross ≈ 0).
+- **Direction is not predicted, anywhere.** Tested and negative, each on rules
+  fixed in advance: the alert bar's own direction, 4H pullbacks to support
+  (BTC/ETH, 2020-26), the order book and taker flow (29 days), and fading an
+  extreme 24 h move on every Binance perpetual incl. delisted (2020-26).
 
 ## Quickstart
 ```bash
