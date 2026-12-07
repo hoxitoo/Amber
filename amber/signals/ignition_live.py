@@ -575,7 +575,9 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
     out: dict[str, Any] = {
         "calm_bars": len(rows),
         "alerts": len(alerts),
-        "notified": sum(int(r.get("notify", 0)) for r in rows),
+        # Shown among the same (standard-threshold) warnings as `alerts`;
+        # extended ones are counted in their own block.
+        "notified": sum(int(r.get("notify", 0)) for r in rows if not int(r.get("thr_ext", 0) or 0)),
         "days": days,
         "move_episodes": move_eps,
         "base_rate": (sum(int(r.get("move_hit", 0)) for r in rows) / len(rows)) if rows else None,

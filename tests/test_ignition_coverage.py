@@ -80,6 +80,7 @@ class TestExtendedJudgedApart(unittest.TestCase):
         std = [r for r in rows if r["alert"] and not r["thr_ext"]]
         ext = [r for r in rows if r["alert"] and r["thr_ext"]]
         self.assertEqual(s["alerts"], len(std))
+        self.assertEqual(s["notified"], sum(r["notify"] for r in std))  # shown among the same warnings
         self.assertEqual(s["hits"], sum(r["move_hit"] for r in std))
         self.assertEqual((s["extended"]["alerts"], s["extended"]["hits"]), (len(ext), sum(r["move_hit"] for r in ext)))
         self.assertEqual(s["extended"]["verdict"], "confirmed")

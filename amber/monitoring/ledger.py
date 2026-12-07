@@ -445,7 +445,7 @@ def read_rows(path: Path, fields: tuple[str, ...], *, since_ms: int | None = Non
             if since_ms is not None and int(r.get("event_ts", 0)) < since_ms:
                 continue
             row = {k: r[k] for k in fields if k in r}
-            for k in ("source", "status", "symbol"):
+            for k in ("source", "status", "symbol", "p_kind"):
                 if isinstance(row.get(k), str):
                     row[k] = sys.intern(row[k])
             rows.append(row)

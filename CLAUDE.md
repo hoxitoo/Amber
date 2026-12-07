@@ -871,7 +871,13 @@ episode count, and what it does and does not show.
   the raw score). *C:* follow-up times in `ignition.display_utc_offset_hours`
   (5). 9 mutations caught. The end-to-end run found one bug: with `days=0`
   ("all history", as the tests train) the display fit read an empty window;
-  fixed, and a training-to-scorer test now fails without it. Measured: the
+  fixed, and a training-to-scorer test now fails without it. Second review
+  (owner asked again before pulling): "shown" in the summary counted
+  extended warnings while "alerts" did not (shown could exceed alerts) -
+  now the same population, with a test; dashboard wording for the extended
+  block's floors fixed; whole chain run (scorer records -> ledger rows ->
+  summary -> report -> follow-up -> dashboard data); 597 tests green.
+  Measured: the
   display fit reads only the last 30 days of the ledger, peak 337 MB at 300k
   rows and 490 MB at 600k read whole (fresh process); it runs after the
   training arrays are freed; training itself unchanged (423 MB, 10-09), so
