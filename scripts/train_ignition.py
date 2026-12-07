@@ -33,6 +33,7 @@ def main() -> int:
                 days=float(ign.get("train_days", 30)),
                 min_warmup_bars=int(config.get("labeling", {}).get("min_warmup_bars", 60)),
                 budget=float(ign.get("budget", 0.01)),
+                logs_root=Path(config["storage"]["logs_dir"]),
             )
     except AlreadyRunning:
         print("Сейчас идёт другое обучение (amber-pipeline). Повтори через 3-4 минуты.", file=sys.stderr)

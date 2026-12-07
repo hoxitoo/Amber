@@ -76,7 +76,8 @@ class TestFollowupText(unittest.TestCase):
         self.assertIn("показано 520, ход был после 31 (6.0%)", text)
         self.assertIn("в обычной тишине 1.9%", text)
         self.assertIn("За 7 дн.: 140, ход после 7 (5.0%)", text)
-        self.assertIn("Сводка на 14:30 UTC", text)
+        self.assertIn("Сводка на 14:30.", text)
+        self.assertIn("(время UTC)", text)
         self.assertLess(len(text), 4096)  # Telegram's limit
 
 

@@ -299,7 +299,7 @@ def _alert_fields(source: str, row: dict[str, Any]) -> dict[str, Any] | None:
         # Ignition records (amber/signals/ignition_live.py): every calm bar the
         # scanner scored, with whether it alerted.
         fields["score"] = row.get("score")
-        for key in ("alert", "notify", "prob", "threshold", "coin_base"):
+        for key in ("alert", "notify", "prob", "prob_model", "p_kind", "thr_ext", "threshold", "coin_base"):
             if key in row:
                 fields[key] = row[key]
     return fields

@@ -181,6 +181,8 @@ ignition:
   # After each shown warning resolves (~30 min), one Telegram message: was there a 1% move,
   # which way, how soon, and the running score of shown warnings. Needs `telegram: true`.
   followups: true
+  # Clock for times in Telegram follow-ups: hours from UTC (the owner's Telegram shows UTC+5).
+  display_utc_offset_hours: 5
 
 # Order book + sub-minute taker flow (roadmap D2; amber/pipeline/book_app.py),
 # collected by its own service, amber-book-collector. Rows every interval_sec

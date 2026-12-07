@@ -851,13 +851,42 @@ episode count, and what it does and does not show.
   после 101 (7.4%); в обычной тишине 2.9%; за 7 дн. 70, ход после 9
   (12.9%)". Bot times are UTC; the owner's Telegram shows UTC+5.
 
+- **2026-12-08, ignition A/B/C built** (owner: "делай a,b,c"; pushed, deploy
+  pending). *A, coverage:* a coin short of 100 calm bars in the latest 15%
+  of the window now takes its threshold from its latest 100 calm bars
+  anywhere in the window (`coin_thresholds`, artifact `thresholds_extended`,
+  record `thr_ext`); those bars are partly in-sample, where scores run high,
+  so the threshold errs high (fewer warnings). The confirmed comparison and
+  the weekly table now count only standard-threshold alerts; extended ones
+  get their own block (`summarize_extended`: same comparison, one-sided 95%,
+  >= 7 days and >= 30 episodes), shown in the report and on the dashboard.
+  *B, shown P:* the daily training fits a Platt of the ledger's wick outcome
+  on the model's own P over the last 30 days of calm bars
+  (`fit_display_calibration`; >= 5,000 rows and 50 hits, slope > 0, else
+  the model P stays), plus each coin's wick base (>= 500 rows) for the
+  "(обычно x%)"; records carry `prob` (shown), `prob_model`, `p_kind`
+  (`mid` / `wick`); the calibration check is now split by kind - the old
+  `understated` verdict stays on the mid rows, the new P gets its own,
+  fixed floors. Which warnings are shown does not change (thresholds are on
+  the raw score). *C:* follow-up times in `ignition.display_utc_offset_hours`
+  (5). 9 mutations caught. The end-to-end run found one bug: with `days=0`
+  ("all history", as the tests train) the display fit read an empty window;
+  fixed, and a training-to-scorer test now fails without it. Measured: the
+  display fit reads only the last 30 days of the ledger, peak 337 MB at 300k
+  rows and 490 MB at 600k read whole (fresh process); it runs after the
+  training arrays are freed; training itself unchanged (423 MB, 10-09), so
+  the combined peak stays under ~0.8 GB even if additive (inferred). Takes
+  effect at the next daily training after the pipeline restart (or a manual
+  `scripts/train_ignition.py`).
+
 ## 11. The plan to a profit test
 
 **Where things stand (2026-12-08).** Live: the ignition warning (a calm coin,
 P of a 1% move either way within 30 min) - confirmed forward (60 days: lift
 2.70, lower bound 2.12), P conservative (shows 5.5%, 7.4% happen), sent to
-Telegram with a follow-up after each one; coverage down to 12 of 27 coins
-(calibration needs 100 calm bars in the last ~4.5 days). It says *that*, never *which
+Telegram with a follow-up after each one; coverage had fallen to 12 of 27
+coins (calibration needs 100 calm bars in the last ~4.5 days) - extended
+thresholds (judged apart) and a P mapped onto wick outcomes built 12-08. It says *that*, never *which
 way*. Every way tried to make money from public data has come back negative
 on pre-registered rules: momentum/fade of the move alerts, the bracket on
 warnings, 4H pullbacks, order book/flow direction, extreme-move fade. Open:

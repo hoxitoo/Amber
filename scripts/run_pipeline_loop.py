@@ -243,6 +243,7 @@ def _train_ignition_if_due(config: dict, now: float | None = None) -> bool:
                 days=float(ign.get("train_days", 30)),
                 min_warmup_bars=int(config.get("labeling", {}).get("min_warmup_bars", 60)),
                 budget=float(ign.get("budget", 0.01)),
+                logs_root=Path(storage["logs_dir"]) if storage.get("logs_dir") else None,
             )
         logger.info("ignition training: %s", res)
     except AlreadyRunning:

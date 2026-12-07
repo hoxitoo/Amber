@@ -109,6 +109,86 @@ def artifact_age_min(models_root: Path) -> float | None:
     return (time.time() - path.stat().st_mtime) / 60.0
 
 
+# The shown probability, fitted forward (2026-12-08). The model's P is
+# calibrated on its training label, a 1% move of the bid/ask mid; the ledger
+# and the Telegram follow-ups count a 1% candle wick, which happens more
+# often. Over 60 days a shown 5.5% was followed by a wick move 7.4% of the
+# time (95%: 5.6-9.6%, 724 episodes): `understated`. The fix maps the model's
+# P onto the ledger's own outcome, on the last `days` of calm bars - forward
+# data for every daily model that scored them.
+DISPLAY_MIN_ROWS = 5_000
+DISPLAY_MIN_HITS = 50
+DISPLAY_MIN_COIN_ROWS = 500
+
+
+def fit_display_calibration(logs_root: Path, *, since_ms: int) -> dict[str, Any]:
+    """Platt of the ledger's wick outcome on the model's P, and each coin's
+    wick base rate, from calm bars resolved since `since_ms`."""
+    from amber.models.recalibrate import _fit_platt
+
+    rows = [r for r in read_ledger_rows(Path(logs_root), since_ms=since_ms)
+            if r.get("prob_model", r.get("prob")) is not None]
+    hits = sum(int(r.get("move_hit", 0)) for r in rows)
+    out: dict[str, Any] = {"rows": len(rows), "hits": hits, "since_ms": since_ms}
+    if len(rows) < DISPLAY_MIN_ROWS or hits < DISPLAY_MIN_HITS:
+        out["status"] = "not_enough_ledger"
+        return out
+    probs = [float(r.get("prob_model", r.get("prob"))) for r in rows]
+    platt = _fit_platt(probs, [int(r.get("move_hit", 0)) for r in rows])
+    if not platt or platt.get("a", 0.0) <= 0:
+        out["status"] = "no_fit"
+        return out
+    by_coin: dict[str, list[int]] = {}
+    for r in rows:
+        by_coin.setdefault(r["symbol"], []).append(int(r.get("move_hit", 0)))
+    out.update({
+        "status": "ok",
+        "calibration": platt,
+        "coin_base": {c: sum(v) / len(v) for c, v in by_coin.items() if len(v) >= DISPLAY_MIN_COIN_ROWS},
+        "mean_prob_model": sum(probs) / len(probs),
+        "hit_rate": hits / len(rows),
+    })
+    return out
+
+
+def coin_thresholds(
+    score_rows: Any,
+    raw_cal: Any,
+    sym: Any,
+    cal: Any,
+    names: list[str],
+    budget: float,
+) -> tuple[dict[str, float], list[str]]:
+    """Each coin's alert threshold: the top `budget` of its calibration scores.
+
+    The calibration slice is the latest 15% of the window, out of sample. A
+    coin with fewer than MIN_COIN_CALIB_ROWS calm bars there - most coins in
+    a busy market (12 of 27 on 2026-12-07) - used to get no threshold and
+    could never warn. Such a coin now takes its threshold from its latest
+    MIN_COIN_CALIB_ROWS calm bars anywhere in the window (`extended`). Those
+    earlier bars were partly in the fit, where scores run high, so an
+    extended threshold errs high: fewer warnings, not more. Warnings from
+    extended thresholds are judged separately (summarize_ignition).
+    `score_rows(indices)` scores rows of the window by index.
+    """
+    import numpy as np
+
+    thresholds: dict[str, float] = {}
+    extended: list[str] = []
+    cal_idx = np.nonzero(cal)[0]
+    for idx, name in enumerate(names):
+        cal_scores = raw_cal[sym[cal_idx] == idx]
+        if len(cal_scores) >= MIN_COIN_CALIB_ROWS:
+            thresholds[name] = float(np.quantile(cal_scores, 1.0 - budget))
+            continue
+        rows = np.nonzero(sym == idx)[0]  # the window is sorted by time
+        if len(rows) >= MIN_COIN_CALIB_ROWS:
+            scores = np.asarray(score_rows(rows[-MIN_COIN_CALIB_ROWS:]), dtype=float)
+            thresholds[name] = float(np.quantile(scores, 1.0 - budget))
+            extended.append(name)
+    return thresholds, extended
+
+
 def train_ignition(
     features_root: Path,
     models_root: Path,
@@ -117,8 +197,13 @@ def train_ignition(
     min_warmup_bars: int = 60,
     budget: float = 0.01,
     calib_frac: float = 0.15,
+    logs_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Fit, calibrate and publish the ignition head. Returns a summary."""
+    """Fit, calibrate and publish the ignition head. Returns a summary.
+
+    With `logs_root`, the probability a warning shows is mapped onto what the
+    forward ledger counts (see fit_display_calibration).
+    """
     import numpy as np
 
     from amber.common.manifest import new_run_id
@@ -158,15 +243,12 @@ def train_ignition(
     raw_cal = _scores(head, x[cal])
     platt = _fit_platt([float(v) for v in raw_cal], y[cal].tolist()) or {"method": "identity"}
 
-    thresholds: dict[str, float] = {}
     coin_base: dict[str, float] = {}
     for idx, name in enumerate(names):
         in_coin = sym == idx
         if in_coin.any():
             coin_base[name] = float(y[in_coin].mean())
-        cal_scores = raw_cal[sym[cal] == idx]
-        if len(cal_scores) >= MIN_COIN_CALIB_ROWS:
-            thresholds[name] = float(np.quantile(cal_scores, 1.0 - budget))
+    thresholds, extended = coin_thresholds(lambda rows, _x=x: _scores(head, _x[rows]), raw_cal, sym, cal, names, budget)
 
     run_id = new_run_id(prefix="ignition")
     artifact = {
@@ -178,6 +260,7 @@ def train_ignition(
         "head": head,
         "calibration": platt,
         "thresholds": thresholds,
+        "thresholds_extended": extended,
         "coin_base": coin_base,
         "base_rate": float(y.mean()),
         "budget": budget,
@@ -188,6 +271,18 @@ def train_ignition(
         "calib_rows": int(cal.sum()),
         "min_warmup_bars": min_warmup_bars,
     }
+    del x, y, ts, sym, arm, arms, raw_cal  # free the window before reading the ledger
+    if logs_root is not None:
+        try:
+            since = int(time.time() * 1000) - int(days * 86_400_000) if days > 0 else 0  # days 0: everything
+            display = fit_display_calibration(Path(logs_root), since_ms=since)
+        except Exception as exc:  # the warning still works without it, on model probabilities
+            logger.warning("ignition display calibration failed: %s", exc)
+            display = {"status": "failed"}
+        artifact["display_fit"] = {k: v for k, v in display.items() if k not in ("calibration", "coin_base")}
+        if display.get("calibration"):
+            artifact["display_calibration"] = display["calibration"]
+            artifact["display_base"] = display["coin_base"]
     root = _artifact_root(models_root)
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / f"{run_id}.json.tmp"
@@ -196,11 +291,13 @@ def train_ignition(
     for old in sorted(root.glob("ignition_*.json"))[:-KEEP_ARTIFACTS]:
         old.unlink(missing_ok=True)
     logger.info(
-        "ignition model %s: %s calm rows, %s moves, base %.4f, thresholds for %s/%s coins",
+        "ignition model %s: %s calm rows, %s moves, base %.4f, thresholds for %s/%s coins (%s extended)",
         run_id, artifact["rows"], artifact["positives"], artifact["base_rate"], len(thresholds), n_symbols,
+        len(extended),
     )
     return {"status": "ok", "run_id": run_id, "rows": artifact["rows"], "positives": artifact["positives"],
-            "coins_with_threshold": len(thresholds), "symbols": n_symbols}
+            "coins_with_threshold": len(thresholds), "coins_extended": len(extended), "symbols": n_symbols,
+            "display": artifact.get("display_fit")}
 
 
 def live_vector(
@@ -243,6 +340,7 @@ class IgnitionScorer:
         self.art = artifact
         self.path = path
         self.spec = artifact["spec"]
+        self._extended = set(artifact.get("thresholds_extended") or [])
         self._booster = None
         if artifact["head"].get("type") == "lightgbm":
             import lightgbm as lgb
@@ -306,13 +404,21 @@ class IgnitionScorer:
                 continue
             thr = self.art["thresholds"].get(symbol)
             alert = thr is not None and raw >= thr
+            p_model = calibrated_prob(raw, self.art.get("calibration", {"method": "identity"}))
+            display = self.art.get("display_calibration")
             rec = {
                 "event_ts": int(last.get("ts", 0) or 0),
                 "symbol": symbol,
                 "score": raw,
-                "prob": calibrated_prob(raw, self.art.get("calibration", {"method": "identity"})),
+                # `prob` is what the warning shows; `prob_model` the model's own P,
+                # which the next display calibration is fitted on.
+                "prob": calibrated_prob(p_model, display) if display else p_model,
+                "prob_model": p_model,
+                "p_kind": "wick" if display else "mid",
                 "threshold": thr,
-                "coin_base": self.art["coin_base"].get(symbol),
+                "thr_ext": int(symbol in self._extended),
+                "coin_base": (self.art.get("display_base") or {}).get(symbol) if display
+                else self.art["coin_base"].get(symbol),
                 "alert": int(alert),
                 "horizon_min": int(self.spec["horizon"]),
                 "target_up_pct": float(self.spec["barrier"]),
@@ -422,7 +528,8 @@ CONFIRM_MIN_MOVE_EPISODES = 20
 # fields; holding every row whole cost 1.2 GB at 300k rows and 2.2 GB at 600k
 # (measured 2026-12-07), inside amber-pipeline every 30 minutes, on a ledger
 # that grows by thousands of rows a day.
-SUMMARY_FIELDS = ("symbol", "event_ts", "move_hit", "alert", "notify", "prob", "bracket_net", "bracket_side")
+SUMMARY_FIELDS = ("symbol", "event_ts", "move_hit", "alert", "notify", "prob", "prob_model", "p_kind", "thr_ext",
+                  "bracket_net", "bracket_side")
 
 
 def read_ledger_rows(logs_root: Path, *, since_ms: int | None = None) -> list[dict[str, Any]]:
@@ -458,7 +565,10 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
     for r in rows:
         by_coin.setdefault(r["symbol"], []).append(int(r.get("move_hit", 0)))
     base = {c: sum(v) / len(v) for c, v in by_coin.items() if v}
-    alerts = [r for r in rows if int(r.get("alert", 0))]
+    # The confirmed comparison stays on warnings from thresholds calibrated as
+    # validated; warnings from extended thresholds (2026-12-08) are judged on
+    # their own below, so they cannot dilute or prop up the confirmed result.
+    alerts = [r for r in rows if int(r.get("alert", 0)) and not int(r.get("thr_ext", 0) or 0)]
     horizon = int(SPEC.horizon)
     move_eps = _episodes([int(r["event_ts"]) for r in rows if int(r.get("move_hit", 0))], horizon)
     days = len({int(r["event_ts"]) // 86_400_000 for r in rows})
@@ -496,8 +606,44 @@ def summarize_ignition(logs_root: Path, *, since_ms: int | None = None) -> dict[
     else:
         out["verdict"] = "not_confirmed"
     out["bracket"] = summarize_bracket(rows, _read_backfill(Path(logs_root)), horizon)
-    out["calibration"] = summarize_calibration(rows, horizon)
+    # Shown probabilities of two kinds: the model's own (until 2026-12-08) and
+    # the one mapped onto the ledger's wick outcome. Each judged on its own rows.
+    out["calibration"] = summarize_calibration([r for r in rows if r.get("p_kind", "mid") != "wick"], horizon)
+    wick = [r for r in rows if r.get("p_kind") == "wick"]
+    if wick:
+        out["calibration_wick"] = summarize_calibration(wick, horizon)
+    out["extended"] = summarize_extended(rows, base, horizon)
     out["shown_stats"] = summarize_shown(rows, base)
+    return out
+
+
+def summarize_extended(rows: list[dict[str, Any]], base: dict[str, float], horizon: int) -> dict[str, Any]:
+    """Warnings from extended thresholds (coin_thresholds), against calm bars
+    of the same coins: the confirmed comparison, on its own, same floors."""
+    from amber.backtest.label_sweep import _episodes, clustered_low, family_z
+
+    alerts = [r for r in rows if int(r.get("alert", 0)) and int(r.get("thr_ext", 0) or 0)]
+    out: dict[str, Any] = {"alerts": len(alerts), "shown": sum(int(r.get("notify", 0)) for r in alerts)}
+    if not alerts:
+        out["verdict"] = "no_alerts_yet"
+        return out
+    hits = sum(int(r.get("move_hit", 0)) for r in alerts)
+    precision = hits / len(alerts)
+    expected = sum(base[r["symbol"]] for r in alerts) / len(alerts)
+    eps = _episodes([int(r["event_ts"]) for r in alerts], horizon)
+    days = len({int(r["event_ts"]) // 86_400_000 for r in alerts})
+    low = clustered_low(precision, eps, family_z(1))
+    out.update({"hits": hits, "precision": precision, "expected_precision": expected, "alert_episodes": eps,
+                "days": days, "lift": precision / expected if expected > 0 else None,
+                "lift_low": low / expected if expected > 0 else None})
+    from amber.monitoring.ledger import MIN_EPISODES
+
+    if days < CONFIRM_MIN_DAYS or eps < MIN_EPISODES:
+        out["verdict"] = "underpowered"
+    elif out["lift_low"] is not None and out["lift_low"] > 1.0:
+        out["verdict"] = "confirmed"
+    else:
+        out["verdict"] = "not_confirmed"
     return out
 
 
@@ -511,7 +657,7 @@ def _block_lift(rows: list[dict[str, Any]], z: float, horizon: int) -> dict[str,
     for r in rows:
         by_coin.setdefault(r["symbol"], []).append(int(r.get("move_hit", 0)))
     base = {c: sum(v) / len(v) for c, v in by_coin.items() if v}
-    alerts = [r for r in rows if int(r.get("alert", 0))]
+    alerts = [r for r in rows if int(r.get("alert", 0)) and not int(r.get("thr_ext", 0) or 0)]
     shown = [r for r in rows if int(r.get("notify", 0))]
     out: dict[str, Any] = {
         "calm_bars": len(rows), "alerts": len(alerts), "shown": len(shown),
@@ -650,9 +796,23 @@ def new_followups(logs_root: Path, state: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _followup_line(r: dict[str, Any]) -> str:
-    when = datetime.fromtimestamp(int(r.get("emitted_ms") or r["event_ts"]) / 1000, tz=timezone.utc)
-    head = f"{r['symbol']} {when:%H:%M} UTC"
+def _zone(utc_offset_h: float) -> timezone:
+    from datetime import timedelta
+
+    return timezone(timedelta(hours=utc_offset_h))
+
+
+def _zone_name(utc_offset_h: float) -> str:
+    if not utc_offset_h:
+        return "UTC"
+    minutes = round(abs(utc_offset_h) * 60)
+    sign = "+" if utc_offset_h > 0 else "-"
+    return f"UTC{sign}{minutes // 60}" + (f":{minutes % 60:02d}" if minutes % 60 else "")
+
+
+def _followup_line(r: dict[str, Any], utc_offset_h: float = 0.0) -> str:
+    when = datetime.fromtimestamp(int(r.get("emitted_ms") or r["event_ts"]) / 1000, tz=_zone(utc_offset_h))
+    head = f"{r['symbol']} {when:%H:%M}"
     if r.get("prob") is not None:
         head += f" (P {float(r['prob']) * 100:.1f}%)"
     if r.get("status") != "ok":
@@ -669,15 +829,17 @@ def _followup_line(r: dict[str, Any]) -> str:
     return f"✅ {head}: ход ≥1% был — {'вверх' if ft > 0 else 'вниз'}{when_txt}"
 
 
-def followup_text(rows: list[dict[str, Any]], summary: dict[str, Any] | None) -> str:
-    """One message for the warnings resolved in one scan, plus the running score."""
-    lines = [f"Итоги предупреждений: был ли ход ≥1% в любую сторону за {int(SPEC.horizon)} мин после цены входа"]
-    lines += [_followup_line(r) for r in rows[:FOLLOWUP_MAX_LINES]]
+def followup_text(rows: list[dict[str, Any]], summary: dict[str, Any] | None, utc_offset_h: float = 0.0) -> str:
+    """One message for the warnings resolved in one scan, plus the running score.
+    Times in UTC shifted by `utc_offset_h` (`ignition.display_utc_offset_hours`)."""
+    lines = [f"Итоги предупреждений: был ли ход ≥1% в любую сторону за {int(SPEC.horizon)} мин после цены входа "
+             f"(время {_zone_name(utc_offset_h)})"]
+    lines += [_followup_line(r, utc_offset_h) for r in rows[:FOLLOWUP_MAX_LINES]]
     if len(rows) > FOLLOWUP_MAX_LINES:
         lines.append(f"…и ещё {len(rows) - FOLLOWUP_MAX_LINES}")
     st = (summary or {}).get("shown_stats") or {}
     if st.get("shown"):
-        since = datetime.fromtimestamp(st["since_ms"] / 1000, tz=timezone.utc)
+        since = datetime.fromtimestamp(st["since_ms"] / 1000, tz=_zone(utc_offset_h))
         txt = (f"Счёт с {since:%d.%m}: показано {st['shown']}, ход был после {st['hits']} "
                f"({st['hits'] / st['shown'] * 100:.1f}%); у этих монет в обычной тишине "
                f"{st['expected_rate'] * 100:.1f}%.")
@@ -686,7 +848,11 @@ def followup_text(rows: list[dict[str, Any]], summary: dict[str, Any] | None) ->
                     f"({st['recent_hits'] / st['recent_shown'] * 100:.1f}%).")
         computed = (summary or {}).get("computed_at", "")
         if computed:
-            txt += f" Сводка на {computed[11:16]} UTC."
+            try:
+                at = datetime.fromisoformat(computed).astimezone(_zone(utc_offset_h))
+                txt += f" Сводка на {at:%H:%M}."
+            except ValueError:
+                pass
         lines.append(txt)
     return "\n".join(lines)
 
@@ -870,9 +1036,26 @@ def format_ignition_summary(s: dict[str, Any]) -> str:
     b = s.get("bracket")
     if b:
         lines += ["", *format_bracket(b)]
+    e = s.get("extended") or {}
+    if e.get("alerts"):
+        lines += ["", "Предупреждения по расширенным порогам (монеты, где за последние ~4,5 дня мало тишины; "
+                      "с 2026-12-08, проверяются отдельно):"]
+        if e.get("lift") is not None:
+            lines.append(f"предупреждений {e['alerts']} (показано {e['shown']}) · ход после {pct(e['precision'])}, "
+                         f"ожидалось {pct(e['expected_precision'])} · lift {e['lift']:.2f}, нижняя граница "
+                         f"{e['lift_low']:.2f} ({e['alert_episodes']} эпизодов, {e['days']} дн.)")
+        ext_verdicts = {
+            "underpowered": "мало данных: нужно ≥7 дней и ≥30 эпизодов таких предупреждений",
+            "confirmed": "опережают ходы чаще, чем обычная тишина тех же монет",
+            "not_confirmed": "не лучше обычной тишины тех же монет",
+        }
+        lines.append(f"ИТОГ расширенных: {e['verdict']} — {ext_verdicts.get(e['verdict'], '')}")
     c = s.get("calibration")
     if c:
-        lines += ["", *format_calibration(c)]
+        lines += ["", "Вероятность модели (показывалась до 2026-12-08):", *format_calibration(c)]
+    cw = s.get("calibration_wick")
+    if cw:
+        lines += ["", "Вероятность, пересчитанная по фитилям (показывается с 2026-12-08):", *format_calibration(cw)]
     return "\n".join(lines)
 
 

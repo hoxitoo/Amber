@@ -234,6 +234,13 @@ def _ignition_panel(view: dict | None) -> None:
             f"lift {s['lift']:.2f}, нижняя граница {s['lift_low']:.2f} по {s.get('alert_episodes', 0)} эпизодам. "
             "«Обычно» — частота хода у обычных спокойных баров тех же монет, так что выбор монеты не засчитывается."
         )
+    e = s.get("extended") or {}
+    if e.get("alerts"):
+        lift = "" if e.get("lift") is None else f", lift {e['lift']:.2f} (нижняя граница {e['lift_low']:.2f})"
+        st.caption(
+            f"По расширенным порогам (монеты, где в последние дни мало тишины): {e['alerts']} предупреждений"
+            f"{lift} — проверяются отдельно, в вывод выше не входят: {verdict_ru.get(e.get('verdict'), e.get('verdict'))}"
+        )
     b = s.get("bracket")
     if b:
         bracket_ru = {"underpowered": "мало данных", "profitable": "прибыльно",

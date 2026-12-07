@@ -223,7 +223,12 @@ and a bound corrected for the number of weeks.
 With `ignition.followups: true` each shown warning is followed in Telegram,
 once the ledger resolves it (~30 min), by its outcome — a move of 1% or not,
 which way, how soon — and the running score of shown warnings against the
-same coins' calm base.
+same coins' calm base, with times at `ignition.display_utc_offset_hours`.
+
+Since 2026-12-08 the probability a warning shows is mapped onto what the
+ledger counts (a 1% candle wick) on the last 30 days, and a coin with too few
+recent calm bars for its own threshold takes one from its latest calm bars;
+such warnings are judged apart from the confirmed comparison.
 
 ## Key docs
 - `context.md` — product/technical context and invariants.

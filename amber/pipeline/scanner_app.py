@@ -264,7 +264,9 @@ def _scan_ignition(
             if done:
                 from amber.alerts.telegram import send_telegram_text
 
-                if not tg_ok or not send_telegram_text(followup_text(done, load_summary(logs_root))):
+                text = followup_text(done, load_summary(logs_root),
+                                     utc_offset_h=float(ign.get("display_utc_offset_hours", 0) or 0))
+                if not tg_ok or not send_telegram_text(text):
                     logger.warning("ignition: telegram follow-up for %s warnings not sent", len(done))
         # Every scan, zeros included: silence would be indistinguishable from
         # a scanner that never reached this code.
