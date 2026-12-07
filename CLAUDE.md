@@ -806,12 +806,58 @@ episode count, and what it does and does not show.
   586 tests green; docs brought to the December state. Deploy = pull +
   restart amber-pipeline and amber-dashboard; then the report commands (the
   health block asks for OOM lines and the daily model's coin count).
+  **Correction from the box (12-08):** the ignition ledger had 182,037 rows,
+  not the ~270k+ I inferred, so the old peak was ~730 MB (inferred from the
+  linear fit), not ~1 GB; no OOM / Killed / MemoryError in 10 days. Deployed.
+
+- **2026-12-08, 60-day readings (box), all services `active`.** Health: RAM
+  used 772 MB, available 2.9 GB, swap 195 MB; disk 38% (22 of 59 GB); ledgers
+  182,037 (ignition) and 78,677 (main) rows; no OOM, no follow-up send
+  failures. Daily ignition model now trains at ~00:00-01:05 UTC, drifting
+  ~8 min a day (due 24 h after the previous artifact, which is written ~8 min
+  after the start). **Coverage is shrinking:** `thresholds for X/27 coins`
+  went 23-25 (11-27..12-02) -> 22 -> 16 -> 16 -> 16 -> **12** (12-07); calm
+  training rows 170k -> 134k and the base 0.020 -> 0.024: a more active
+  market, so fewer coins have the 100 calm bars in the latest 15% (~4.5 days)
+  of the window that a threshold needs; the other 15 coins cannot warn.
+  *Ignition* (60 days, 181,314 calm bars, 606 moves from calm): 2,604
+  crossings / 1,360 shown; move after a warning **6.61%** vs **2.44%** for
+  calm bars of the same coins: lift **2.70**, lower bound **2.12** (749
+  episodes) - `confirmed`, the tightest bound yet. Weekly (own base per week,
+  z 2.54 over 9 blocks; lift / lower bound / episodes): 10-09 4.39/1.33/118,
+  10-16 1.86/0.38/100, 10-23 2.08/0.43/111, 10-30 3.43/1.04/99, 11-06
+  4.73/1.49/102, 11-13 1.30/0.19/86, 11-20 3.45/1.48/54 (precision 20.9% vs
+  6.1%), 11-27 **1.11**/0.18/61 (6.1% vs 5.5%), 12-04 (4 days) 1.75/0.26/19
+  underpowered. Every full week >= 1.1 at the point, 4 of 8 with a lower
+  bound > 1; the expected rate rose to 5.5-10% in the last blocks (busy
+  market), where the relative edge is smaller and precision higher. One weak
+  week is not a trend (bounds overlap); watch the next. (These weeks differ
+  a little from the 11-15 one-off breakdown, which was computed differently;
+  not compared.) *Bracket*: 990 fills / 564 episodes / 58 days, win 26%,
+  **-15.2 bps** a trade, lower bound -17.2 (gross ≈ -0.2) -
+  `not_shown_profitable`. *Shown probability*: promised 5.5%, happened
+  **7.4%** (95%: 5.6-9.6%, 724 episodes, 59 days) -> **`understated`**; every
+  band runs ~1-2 pp above its P (0.4 -> 0.9, 1.5 -> 2.2, 2.8 -> 3.7, 5.2 ->
+  6.3, 9.1 -> 10.7%). Expected in direction: P is calibrated on the mid-price
+  label, the ledger counts wick touches, which happen more often; with 724
+  episodes the gap became significant. It under-promises; the follow-ups
+  (which count wicks) read higher than the P beside them. *Main ledger* (69
+  days): model 36,956 alerts / 4,252 episodes, rule 41,721 / 4,290; move hit
+  83.4% (lo 82.0) vs 82.2% (lo 80.8) -> indistinguishable; momentum/fade
+  -9.4 to -10.1 bps a trade, lower bounds -10.4 to -11.9, win 48-49%, gross
+  ≈ -0.4 to -1.1 bps vs 9 bps cost - `not_shown_profitable` with ~4,000
+  episodes: final. *Follow-ups* work: ~33 min after each warning, e.g.
+  "✅ BNBUSDT ... вниз, через 7 мин"; running score "показано 1359, ход
+  после 101 (7.4%); в обычной тишине 2.9%; за 7 дн. 70, ход после 9
+  (12.9%)". Bot times are UTC; the owner's Telegram shows UTC+5.
 
 ## 11. The plan to a profit test
 
-**Where things stand (2026-12-07).** Live: the ignition warning (a calm coin,
-P of a 1% move either way within 30 min) - confirmed forward, honest P, sent
-to Telegram with a follow-up after each one. It says *that*, never *which
+**Where things stand (2026-12-08).** Live: the ignition warning (a calm coin,
+P of a 1% move either way within 30 min) - confirmed forward (60 days: lift
+2.70, lower bound 2.12), P conservative (shows 5.5%, 7.4% happen), sent to
+Telegram with a follow-up after each one; coverage down to 12 of 27 coins
+(calibration needs 100 calm bars in the last ~4.5 days). It says *that*, never *which
 way*. Every way tried to make money from public data has come back negative
 on pre-registered rules: momentum/fade of the move alerts, the bracket on
 warnings, 4H pullbacks, order book/flow direction, extreme-move fade. Open:
